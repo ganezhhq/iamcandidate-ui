@@ -1,6 +1,24 @@
-# IamCandidate — frontend
+<p align="center">
+  <img src="public/icons/icon-192.png" alt="" width="84">
+</p>
 
-A personal command center for documents, job search, communication and knowledge.
+<h1 align="center">IamCandidate — frontend</h1>
+
+<p align="center">Manage your job search, documents, communication, and professional knowledge.</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/framework-Next.js_16-19a799" alt="framework Next.js 16">
+  <img src="https://img.shields.io/badge/UI-React_19-4e74d6" alt="UI React 19">
+  <img src="https://img.shields.io/badge/language-TypeScript-7857df" alt="language TypeScript">
+</p>
+
+<p align="center"><strong><a href="https://knot-ui-eight.vercel.app/">Open the live app</a> &nbsp;·&nbsp; <a href="#quick-start">Quick start</a> &nbsp;·&nbsp; <a href="https://github.com/ganezhhq/iamcandidate-server">Backend</a></strong></p>
+
+<p align="center">
+  <img src="public/showcase/dashboard.webp" alt="IamCandidate dashboard with pipeline, skills, and activity" width="840">
+</p>
+
+## Quick start
 
 ```bash
 npm install
@@ -16,7 +34,7 @@ The service layer runs against one of two backends, chosen at build time (copy `
 | `NEXT_PUBLIC_API_MODE` | Data comes from |
 | --- | --- |
 | `mock` (default) | In-browser mocks persisted to `localStorage` — no backend needed. |
-| `api` | The AWS SAM backend in [`../iamcandidate-server`](../iamcandidate-server/README.md) at `NEXT_PUBLIC_API_URL`. |
+| `api` | The AWS SAM backend in [`../iamcandidate-server`](https://github.com/ganezhhq/iamcandidate-server) at `NEXT_PUBLIC_API_URL`. |
 
 In `api` mode, applications, companies, contacts, referrals, interviews, resumes, documents (real S3
 uploads via presigned URLs), projects, tasks, notes, skills, certifications, links, activity,
