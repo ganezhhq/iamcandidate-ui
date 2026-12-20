@@ -79,7 +79,7 @@ export function buildDashboardSummary(
     .filter((i) => i.status === "scheduled" && Date.parse(i.scheduledAt) >= now.getTime())
     .sort((a, b) => a.scheduledAt.localeCompare(b.scheduledAt))
   const next = upcoming[0]
-  const openTasks = tasks.filter((t) => t.status !== "done")
+  const openTasks = tasks.filter((t) => t.status === "todo" || t.status === "in_progress")
 
   return {
     applications: {

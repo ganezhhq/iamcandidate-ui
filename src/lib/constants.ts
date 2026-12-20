@@ -143,9 +143,10 @@ export const TASK_PRIORITIES: readonly Option<TaskPriority>[] = [
 export const taskPriority = lookup(TASK_PRIORITIES)
 
 export const TASK_STATUSES: readonly Option<TaskStatus>[] = [
-  { value: "todo", label: "To do", tone: "neutral" },
+  { value: "todo", label: "Pending", tone: "neutral" },
   { value: "in_progress", label: "In progress", tone: "blue" },
   { value: "done", label: "Done", tone: "green" },
+  { value: "skipped", label: "Skipped", tone: "amber" },
 ]
 export const taskStatus = lookup(TASK_STATUSES)
 

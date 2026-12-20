@@ -1,6 +1,7 @@
 "use client"
 
 import { useRef } from "react"
+import { toast } from "sonner"
 
 import { applicationService, companyService } from "@/lib/services"
 import { QK } from "@/lib/store/queries"
@@ -69,6 +70,43 @@ export function useDeleteApplication() {
     success: "Application deleted",
     error: "Couldn't delete application",
   })
+}
+
+export function useDeleteApplications() {
+  return useMutation(
+    async (ids: readonly ID[]) => {
+      const deleted: ID[] = []
+      const failed: ID[] = []
+      // Bound the number of concurrent requests when a whole view is selected.
+      const batchSize = 5
+      for (let start = 0; start < ids.length; start += batchSize) {
+        const batch = ids.slice(start, start + batchSize)
+        const results = await Promise.allSettled(batch.map((id) => applicationService.deleteApplication(id)))
+        results.forEach((result, index) => {
+          const target = result.status === "fulfilled" ? deleted : failed
+          target.push(batch[index])
+        })
+      }
+      return { deleted, failed }
+    },
+    {
+      onSuccess: ({ deleted, failed }) => {
+        const deletedIds = new Set(deleted)
+        if (deletedIds.size) {
+          setQueryData<Application[]>(QK.applications, (list) => list.filter((app) => !deletedIds.has(app.id)))
+        }
+        const message = `Deleted ${deleted.length} ${deleted.length === 1 ? "application" : "applications"}`
+        if (failed.length) {
+          const failure = `Couldn't delete ${failed.length} ${failed.length === 1 ? "application" : "applications"}`
+          if (deleted.length) toast.warning(`${message}. ${failure}.`)
+          else toast.error(failure)
+        } else {
+          toast.success(message)
+        }
+      },
+      error: "Couldn't delete selected applications",
+    },
+  )
 }
 
 export function useAddTimelineEvent() {

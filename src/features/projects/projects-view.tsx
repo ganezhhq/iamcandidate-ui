@@ -101,7 +101,7 @@ export function ProjectsView() {
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {list.map((project) => {
             const projectTasks = tasks.filter((t) => t.related?.type === "project" && t.related.id === project.id)
-            const open = projectTasks.filter((t) => t.status !== "done").length
+            const open = projectTasks.filter((t) => t.status === "todo" || t.status === "in_progress").length
             return (
               <article key={project.id} className={cn("flex flex-col rounded-xl border bg-card p-5", project.status === "archived" && "opacity-70")}>
                 <div className="flex items-start justify-between gap-3">

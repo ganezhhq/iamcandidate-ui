@@ -78,9 +78,10 @@ export const chatStore = {
     }
     emit()
   },
-  remove(owner: string, id: string) {
+  remove(owner: string, ...ids: string[]) {
     if (state.owner !== owner) return
-    state = { owner, items: state.items.filter((item) => item.id !== id) }
+    const removed = new Set(ids)
+    state = { owner, items: state.items.filter((item) => !removed.has(item.id)) }
     emit()
   },
   clear() {

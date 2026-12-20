@@ -538,7 +538,12 @@ export interface Project extends Entity {
 export type ProjectInput = Omit<Project, "id" | "updatedAt">
 
 export type TaskPriority = "low" | "medium" | "high" | "critical"
-export type TaskStatus = "todo" | "in_progress" | "done"
+export type TaskStatus = "todo" | "in_progress" | "done" | "skipped"
+export type TaskCategory = "general" | "job_search" | "learning"
+export type TaskSchedule = { timeZone: string } & (
+  | { kind: "daily" | "weekly" }
+  | { kind: "custom"; weekdays: number[] }
+)
 export type RelatedType = "application" | "project" | "contact" | "company"
 
 export interface RelatedItem {
@@ -554,11 +559,18 @@ export interface Task extends Entity {
   status: TaskStatus
   dueDate?: ISODate
   related?: RelatedItem
+  category?: TaskCategory
+  schedule?: TaskSchedule
+  checklist?: { label: string; checked: boolean }[]
+  skipReason?: string
+  skippedAt?: ISODate
+  seriesId?: ID
   completedAt?: ISODate
   createdAt: ISODate
 }
 
-export type TaskInput = Omit<Task, "id" | "createdAt" | "completedAt">
+export type TaskInput = Omit<Task, "id" | "createdAt" | "completedAt" | "skippedAt" | "seriesId">
+export type TaskPatch = Partial<TaskInput> & { expectedDueDate?: ISODate }
 
 export type NoteCategory =
   | "dsa"
@@ -956,6 +968,15 @@ export interface PortfolioProfile {
   location: string
   resumeUrl: string
   photo: string
+  slideshow?: {
+    slides: { id: string; title: string; stack: string; image: string; alt: string }[];
+    autoplay: boolean;
+    seconds: number;
+    fit: "cover" | "contain";
+  };
+  tagline?: string;
+  focus?: string[];
+  skillImages?: Partial<Record<"web" | "mobile" | "payments" | "ai", string>>
   socials: Array<{ label: string; href: string }>
   education: { degree: string; school: string; years: string; grade: string }
   contactTitle: string
@@ -1011,12 +1032,20 @@ export interface PortfolioOpenSourceRepo {
   license: string
 }
 
-/** The GitHub organisation the site links to, and the repos listed beside the skills. */
+export interface PortfolioPullRequest {
+  title: string
+  href: string
+  status: "merged" | "closed"
+  closedOn: string
+}
+
+/** The organisation, its repositories, and contributions to open source. */
 export interface PortfolioOpenSource {
   name: string
   url: string
   intro: string
   repos: PortfolioOpenSourceRepo[]
+  pullRequests: PortfolioPullRequest[]
 }
 
 export interface PortfolioTestimonial {

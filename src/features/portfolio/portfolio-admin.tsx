@@ -39,6 +39,7 @@ import type {
   PortfolioPair,
   PortfolioProfile,
   PortfolioProject,
+  PortfolioPullRequest,
   PortfolioTestimonial,
 } from "@/lib/types"
 import { timeAgo } from "@/lib/utils/dates"
@@ -47,6 +48,27 @@ import { OWNER_EMAIL, useIsPortfolioOwner } from "./owner"
 
 const PORTFOLIO_URL = (process.env.NEXT_PUBLIC_PORTFOLIO_URL ?? "https://meganeshguru.web.app").replace(/\/+$/, "")
 
+type Slideshow = NonNullable<PortfolioProfile["slideshow"]>
+const defaultTagline = "Taking web, mobile and AI products from first commit to production."
+const defaultFocus = ["Full-stack web — Next.js, Node.js, PostgreSQL", "Mobile — React Native on Android and iOS", "Payments and real-time systems", "AI agents and LLM tooling"]
+
+function slideshowFor(profile: PortfolioProfile): Slideshow {
+  return profile.slideshow ?? {
+    autoplay: true,
+    seconds: 5,
+    fit: "cover",
+    slides: ([
+      ["web", "Full-stack web", "Next.js · Node.js · PostgreSQL"],
+      ["mobile", "Mobile development", "React Native · Android · iOS"],
+      ["payments", "Payments & real-time systems", "Razorpay · Firebase"],
+      ["ai", "AI agents & tooling", "LLM APIs · Prompt engineering · Evals"],
+    ] as const).map(([id, title, stack]) => ({
+      id, title, stack, alt: title,
+      image: profile.skillImages?.[id] || `/Images/skill-${id}.webp`,
+    })),
+  }
+}
+
 const SPANS: Array<{ value: PortfolioCardSpan; label: string }> = [
   { value: "md:col-span-2", label: "Small (1/3 width)" },
   { value: "md:col-span-4", label: "Wide (2/3 width)" },
@@ -54,6 +76,11 @@ const SPANS: Array<{ value: PortfolioCardSpan; label: string }> = [
 ]
 
 const SLUG = /^[a-z0-9-]{1,80}$/
+const PULL_REQUEST_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d*\/?$/i
+const PULL_REQUEST_STATUSES = [
+  { value: "merged", label: "Merged" },
+  { value: "closed", label: "Closed without merging" },
+]
 
 /** What the API accepts for portfolio images (SVG is left out: it can carry scripts). */
 const IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif", "image/avif"]
@@ -109,6 +136,12 @@ function prepare(draft: PortfolioContent): PortfolioContent {
 function problems(draft: PortfolioContent): string[] {
   const out: string[] = []
   if (!draft.profile.name.trim()) out.push("Profile: name is required")
+  const show = draft.profile.slideshow
+  if (show) {
+    if (!Number.isInteger(show.seconds) || show.seconds < 1 || show.seconds > 120) out.push("Slideshow interval must be between 1 and 120 seconds")
+    if (show.slides.length > 30) out.push("The slideshow supports up to 30 slides")
+    show.slides.forEach((slide, i) => { if (!slide.title.trim()) out.push(`Slide ${i + 1}: title is required`) })
+  }
   draft.experience.forEach((e, i) => !e.title.trim() && out.push(`Experience ${i + 1}: title is required`))
   draft.projects.forEach((p, i) => {
     if (!p.title.trim()) out.push(`Project ${i + 1}: title is required`)
@@ -119,6 +152,11 @@ function problems(draft: PortfolioContent): string[] {
   draft.agentSkills.forEach((s, i) => !s.name.trim() && out.push(`Agent skill ${i + 1}: name is required`))
   if (!draft.openSource.name.trim()) out.push("Open source: organisation name is required")
   draft.openSource.repos.forEach((r, i) => !r.name.trim() && out.push(`Repository ${i + 1}: name is required`))
+  draft.openSource.pullRequests.forEach((pr, i) => {
+    if (!pr.title.trim()) out.push(`Pull request ${i + 1}: title is required`)
+    if (!PULL_REQUEST_URL.test(pr.href.trim())) out.push(`Pull request ${i + 1}: enter a GitHub pull request URL`)
+    if (!pr.closedOn) out.push(`Pull request ${i + 1}: closed date is required`)
+  })
   draft.toolkit.forEach((g, i) => !g.group.trim() && out.push(`Toolkit group ${i + 1}: name is required`))
   draft.testimonials.forEach((t, i) => !t.name.trim() && out.push(`Reference ${i + 1}: name is required`))
   return out
@@ -145,7 +183,16 @@ export function PortfolioAdmin() {
         if (!active) return
         const seed = seedPortfolio()
         // Content saved before the Open source tab existed has no such section yet.
-        const start = content ? { ...content, openSource: content.openSource ?? seed.openSource } : seed
+        const start = content
+          ? {
+              ...content,
+              openSource: {
+                ...seed.openSource,
+                ...content.openSource,
+                pullRequests: content.openSource?.pullRequests ?? seed.openSource.pullRequests,
+              },
+            }
+          : seed
         setNeverSaved(!content)
         setSaved(start)
         setDraft(start)
@@ -199,6 +246,9 @@ export function PortfolioAdmin() {
       setSaving(false)
     }
   }
+
+  const updateShow = (edit: (show: Slideshow) => Slideshow) =>
+    setDraft((d) => d && { ...d, profile: { ...d.profile, slideshow: edit(slideshowFor(d.profile)) } })
 
   const set = <K extends keyof PortfolioContent>(key: K, value: PortfolioContent[K]) =>
     setDraft((d) => d && { ...d, [key]: value })
@@ -257,7 +307,7 @@ export function PortfolioAdmin() {
               <TabsTrigger value="experience">Experience · {draft.experience.length}</TabsTrigger>
               <TabsTrigger value="projects">Projects · {draft.projects.length}</TabsTrigger>
               <TabsTrigger value="skills">Agent skills · {draft.agentSkills.length}</TabsTrigger>
-              <TabsTrigger value="open-source">Open source · {draft.openSource.repos.length}</TabsTrigger>
+              <TabsTrigger value="open-source">Open source</TabsTrigger>
               <TabsTrigger value="toolkit">Toolkit · {draft.toolkit.length}</TabsTrigger>
               <TabsTrigger value="references">References · {draft.testimonials.length}</TabsTrigger>
             </TabsList>
@@ -265,8 +315,40 @@ export function PortfolioAdmin() {
             <TabsContent value="profile" className="pt-2">
               <ProfileEditor
                 profile={draft.profile}
-                onChange={(patch) => set("profile", { ...draft.profile, ...patch })}
+                onChange={(patch) => setDraft((d) => d && { ...d, profile: { ...d.profile, ...patch } })}
               />
+              <Card title="Skills slideshow" description="Slides appear in this order. Remove all slides to hide the gallery.">
+                <label className="flex items-center gap-2">
+                  <Switch checked={slideshowFor(draft.profile).autoplay} onCheckedChange={(autoplay) => updateShow((show) => ({ ...show, autoplay }))} />
+                  Play automatically
+                </label>
+                <Field label="Seconds per slide" htmlFor="slide-delay">
+                  <Input id="slide-delay" type="number" min={1} max={120} value={slideshowFor(draft.profile).seconds} onChange={(e) => {
+                    const seconds = Number(e.target.value)
+                    updateShow((show) => ({ ...show, seconds }))
+                  }} />
+                </Field>
+                <Field label="Image fit">
+                  <SimpleSelect value={slideshowFor(draft.profile).fit} options={[{ value: "cover", label: "Fill frame" }, { value: "contain", label: "Show whole image" }]} onValueChange={(value) => updateShow((show) => ({ ...show, fit: value === "contain" ? "contain" : "cover" }))} />
+                </Field>
+                <div className="sm:col-span-2">
+                  <ListEditor
+                    items={slideshowFor(draft.profile).slides}
+                    title={(slide) => slide.title}
+                    addLabel="Add slide"
+                    create={() => ({ id: crypto.randomUUID(), title: "", stack: "", image: "", alt: "" })}
+                    onChange={(slides) => updateShow((show) => ({ ...show, slides }))}
+                    render={(slide, update) => (
+                      <>
+                        <TextField id={`title-${slide.id}`} label="Slide title" value={slide.title} onChange={(title) => update({ title })} />
+                        <TextField id={`caption-${slide.id}`} label="Technology caption" value={slide.stack} onChange={(stack) => update({ stack })} />
+                        <ImageField id={`image-${slide.id}`} label="Slide image" wide value={slide.image} onChange={(image) => updateShow((show) => ({ ...show, slides: show.slides.map((item) => item.id === slide.id ? { ...item, image } : item) }))} />
+                        <TextField id={`alt-${slide.id}`} label="Image description" wide value={slide.alt} onChange={(alt) => update({ alt })} />
+                      </>
+                    )}
+                  />
+                </div>
+              </Card>
             </TabsContent>
 
             <TabsContent value="experience" className="pt-2">
@@ -353,6 +435,7 @@ export function PortfolioAdmin() {
                   onChange={(intro) => set("openSource", { ...draft.openSource, intro })}
                 />
               </div>
+              <h3 className="text-sm font-semibold">Repositories</h3>
               <ListEditor
                 items={draft.openSource.repos}
                 onChange={(repos) => set("openSource", { ...draft.openSource, repos })}
@@ -366,6 +449,31 @@ export function PortfolioAdmin() {
                   license: "",
                 })}
                 render={(r, update, id) => <RepoFields item={r} update={update} id={id} />}
+              />
+              <h3 className="text-sm font-semibold">Pull requests</h3>
+              <ListEditor
+                items={draft.openSource.pullRequests}
+                onChange={(pullRequests) => set("openSource", { ...draft.openSource, pullRequests })}
+                title={(pr) => pr.title}
+                addLabel="Add pull request"
+                create={(): PortfolioPullRequest => ({ title: "", href: "", status: "merged", closedOn: "" })}
+                render={(pr, update, id) => (
+                  <>
+                    <TextField label="Title" id={id("title")} value={pr.title} onChange={(title) => update({ title })} />
+                    <TextField label="GitHub PR URL" id={id("href")} value={pr.href} onChange={(href) => update({ href })} />
+                    <Field label="Status" htmlFor={id("status")}>
+                      <SimpleSelect
+                        id={id("status")}
+                        value={pr.status}
+                        onValueChange={(status) => update({ status: status === "closed" ? "closed" : "merged" })}
+                        options={PULL_REQUEST_STATUSES}
+                      />
+                    </Field>
+                    <Field label="Closed date" htmlFor={id("closedOn")}>
+                      <Input id={id("closedOn")} type="date" value={pr.closedOn} onChange={(event) => update({ closedOn: event.target.value })} />
+                    </Field>
+                  </>
+                )}
               />
             </TabsContent>
 
@@ -811,6 +919,8 @@ function ProfileEditor({ profile: p, onChange }: { profile: PortfolioProfile; on
           onChange={(availability) => onChange({ availability })}
         />
         <TextField label="Intro" id="pf-intro" multiline value={p.intro} onChange={(intro) => onChange({ intro })} />
+        <TextField label="Hero tagline" id="pf-tagline" wide value={p.tagline ?? defaultTagline} onChange={(tagline) => onChange({ tagline })} />
+        <TextField label="Focus areas (one per line)" id="pf-focus" wide multiline value={(p.focus ?? defaultFocus).join("\n")} onChange={(value) => onChange({ focus: value.split("\n") })} />
         <ImageField label="Photo" id="pf-photo" wide value={p.photo} onChange={(photo) => onChange({ photo })} />
         <PairsEditor
           label="Facts beside the photo"

@@ -8,15 +8,25 @@ import type {
   SkillInput,
   Task,
   TaskInput,
+  TaskPatch,
 } from "@/lib/types"
 import { delay, networkDelay } from "@/lib/utils/delay"
 import { createId } from "@/lib/utils/id"
+import { scheduledDueDate } from "@/lib/utils/task-schedule"
 
 import type { BoardService, TaskService } from "../contracts"
 import { MockCrudService } from "./crud"
 import { collection, logActivity, NotFoundError, read, write } from "./db"
 
 const tasks = collection("tasks")
+
+function validateTask(task: Task) {
+  if (task.schedule && !task.dueDate) throw new Error("Choose a start date for the schedule")
+  if (task.status === "skipped" && !task.skipReason?.trim()) throw new Error("Enter a reason for skipping")
+  if (task.status === "done" && task.checklist?.some((item) => !item.checked)) {
+    throw new Error("Check off all checklist items before completing the task")
+  }
+}
 
 export class MockProjectService extends MockCrudService<"projects", ProjectInput> {
   constructor() {
@@ -95,12 +105,20 @@ export class MockTaskService implements TaskService {
 
   async createTask(input: TaskInput): Promise<Task> {
     await networkDelay()
-    const task = tasks.insert({
+    const task: Task = {
       ...input,
       id: createId("tsk"),
       createdAt: new Date().toISOString(),
       completedAt: input.status === "done" ? new Date().toISOString() : undefined,
-    })
+      skippedAt: input.status === "skipped" ? new Date().toISOString() : undefined,
+      skipReason: input.status === "skipped" ? input.skipReason?.trim() : undefined,
+    }
+    if (task.schedule && (task.status === "done" || task.status === "skipped")) {
+      throw new Error("Create recurring tasks as pending")
+    }
+    validateTask(task)
+    if (task.schedule && task.dueDate) task.dueDate = scheduledDueDate(task.schedule, task.dueDate)
+    tasks.insert(task)
     logActivity({
       type: "task_created",
       title: "Task created",
@@ -110,41 +128,65 @@ export class MockTaskService implements TaskService {
     return task
   }
 
-  async updateTask(id: ID, patch: Partial<TaskInput>): Promise<Task> {
+  async updateTask(id: ID, { expectedDueDate, ...patch }: TaskPatch): Promise<Task> {
     await networkDelay()
-    const existing = tasks.find(id)
+    return this.saveTask(id, patch, expectedDueDate)
+  }
+
+  private saveTask(id: ID, patch: Partial<TaskInput>, expectedDueDate?: string): Task {
+    const all = tasks.all()
+    const existing = all.find((task) => task.id === id)
     if (!existing) throw new NotFoundError("Task", id)
-    const completedAt =
-      patch.status === undefined
-        ? existing.completedAt
-        : patch.status === "done"
-          ? (existing.completedAt ?? new Date().toISOString())
-          : undefined
-    return tasks.patch(id, { ...patch, completedAt })
+    if (existing.seriesId) throw new Error("Recurring task history is read-only")
+    if (expectedDueDate && expectedDueDate !== existing.dueDate) {
+      throw new Error("This task has moved to its next occurrence. Refresh and try again.")
+    }
+    const now = new Date().toISOString()
+    const next = { ...existing, ...patch }
+    next.completedAt = next.status === "done" ? existing.completedAt ?? now : undefined
+    next.skippedAt = next.status === "skipped" ? existing.skippedAt ?? now : undefined
+    next.skipReason = next.status === "skipped" ? next.skipReason?.trim() : undefined
+    validateTask(next)
+    if (next.schedule && next.dueDate && (patch.schedule || patch.dueDate)) {
+      next.dueDate = scheduledDueDate(next.schedule, next.dueDate)
+    }
+    const completed = next.status === "done" && existing.status !== "done"
+    let history: Task | undefined
+    if (next.schedule && next.dueDate && (next.status === "done" || next.status === "skipped")) {
+      if (next.status === existing.status || !existing.schedule || !expectedDueDate || next.dueDate !== existing.dueDate) {
+        throw new Error("Resolve the current occurrence from the task checklist")
+      }
+      history = { ...next, id: createId("occ"), seriesId: next.id }
+      next.status = "todo"
+      next.dueDate = scheduledDueDate(next.schedule, next.dueDate, now)
+      next.createdAt = now
+      next.checklist = next.checklist?.map((item) => ({ ...item, checked: false }))
+      next.completedAt = next.skippedAt = next.skipReason = undefined
+    }
+    const updated = all.map((task) => task.id === id ? next : task)
+    tasks.replaceAll(history ? [history, ...updated] : updated)
+    if (completed) {
+      logActivity({
+        type: "task_completed",
+        title: "Task completed",
+        description: next.title,
+        entity: { type: "task", id: history?.id ?? id },
+      })
+    }
+    return next
   }
 
   async toggleComplete(id: ID): Promise<Task> {
     await delay(250)
     const existing = tasks.find(id)
     if (!existing) throw new NotFoundError("Task", id)
-    const done = existing.status !== "done"
-    const next = tasks.patch(id, {
-      status: done ? "done" : "todo",
-      completedAt: done ? new Date().toISOString() : undefined,
-    })
-    if (done) {
-      logActivity({
-        type: "task_completed",
-        title: "Task completed",
-        description: existing.title,
-        entity: { type: "task", id },
-      })
-    }
-    return next
+    if (existing.schedule) throw new Error("Resolve the current occurrence from the task checklist")
+    return this.saveTask(id, { status: existing.status === "done" || existing.status === "skipped" ? "todo" : "done" })
   }
 
   async deleteTask(id: ID): Promise<void> {
     await networkDelay()
+    if (tasks.find(id)?.seriesId) throw new Error("Recurring task history is read-only")
     tasks.remove(id)
   }
 }

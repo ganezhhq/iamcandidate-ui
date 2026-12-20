@@ -37,7 +37,7 @@ export function linkKind(value: string): "job" | "contact" {
   try {
     const url = new URL(value)
     const host = url.hostname.replace(/^www\./, "")
-    if (host.endsWith("linkedin.com") && /^\/in\/[^/]+/.test(url.pathname)) return "contact"
+    if (isDomain(host, "linkedin.com") && /^\/in\/[^/]+/.test(url.pathname)) return "contact"
     const segments = url.pathname.split("/").filter(Boolean)
     if (host === "github.com" && segments.length === 1 && !GITHUB_PAGES.test(segments[0] ?? "")) return "contact"
   } catch {
@@ -55,8 +55,8 @@ export function withoutLinks(text: string): string {
 export function siteOfLink(value: string | undefined): string {
   try {
     const host = new URL(value ?? "").hostname.replace(/^www\./, "")
-    if (host.endsWith("naukri.com")) return "Naukri"
-    if (host.endsWith("linkedin.com")) return "LinkedIn"
+    if (isDomain(host, "naukri.com")) return "Naukri"
+    if (isDomain(host, "linkedin.com")) return "LinkedIn"
     if (/(^|\.)indeed\./.test(host)) return "Indeed"
   } catch {
     // fall through
@@ -71,12 +71,33 @@ export function findEmails(text: string): string[] {
   return [...new Set(found.map((email) => email.replace(/^mailto:/i, "").toLowerCase()))]
 }
 
-/** Host + path, lower-cased, for "same job link" checks. */
+function isDomain(host: string, domain: string): boolean {
+  return host === domain || host.endsWith(`.${domain}`)
+}
+
+/** Keeps query-based job IDs while ignoring tracking parameters. */
 export function normUrl(value: string | undefined): string {
   if (!value) return ""
   try {
     const url = new URL(value)
-    return `${url.hostname.replace(/^www\./, "")}${url.pathname.replace(/\/+$/, "")}`.toLowerCase()
+    const host = url.hostname.replace(/^www\./, "")
+    const path = url.pathname.replace(/\/+$/, "")
+    const params = url.searchParams
+    if (isDomain(host, "linkedin.com")) {
+      const selected = params.get("currentJobId")
+      const id = path.match(/^\/jobs\/view\/(?:[^/]*-)?(\d{6,})$/)?.[1] || (selected && /^\d{6,}$/.test(selected) ? selected : "")
+      if (id) return `linkedin.com/jobs/view/${id}`
+    }
+    if (/(^|\.)indeed\./.test(host)) {
+      const id = params.get("vjk") || params.get("jk")
+      if (id) return `${host}/viewjob?jk=${encodeURIComponent(id)}`
+    }
+    for (const name of [...params.keys()]) {
+      if (/^utm_/i.test(name) || /^(gh_src|fbclid|gclid|msclkid|trk|trackingId|refId)$/i.test(name)) params.delete(name)
+    }
+    params.sort()
+    const query = params.toString()
+    return `${host}${path}${query ? `?${query}` : ""}`
   } catch {
     return ""
   }

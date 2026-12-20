@@ -4,8 +4,8 @@ import type { ID, PortfolioContent } from "@/lib/types"
 import type { PortfolioService } from "../contracts"
 
 /** Only fields the API accepts (it rejects unknown ones like `updatedAt`). */
-function toInput({ profile, experience, projects, agentSkills, toolkit, testimonials }: PortfolioContent) {
-  return { profile, experience, projects, agentSkills, toolkit, testimonials }
+function toInput({ profile, experience, projects, agentSkills, openSource, toolkit, testimonials }: PortfolioContent) {
+  return { profile, experience, projects, agentSkills, openSource, toolkit, testimonials }
 }
 
 export class ApiPortfolioService implements PortfolioService {

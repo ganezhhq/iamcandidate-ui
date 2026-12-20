@@ -57,6 +57,7 @@ import type {
   SmtpConfig,
   Task,
   TaskInput,
+  TaskPatch,
   TimelineEvent,
   UpdateUserInput,
   UserProfile,
@@ -205,7 +206,7 @@ export type ProjectService = CrudService<Project, ProjectInput>
 export interface TaskService {
   getTasks(): Promise<Task[]>
   createTask(input: TaskInput): Promise<Task>
-  updateTask(id: ID, patch: Partial<TaskInput>): Promise<Task>
+  updateTask(id: ID, patch: TaskPatch): Promise<Task>
   toggleComplete(id: ID): Promise<Task>
   deleteTask(id: ID): Promise<void>
 }

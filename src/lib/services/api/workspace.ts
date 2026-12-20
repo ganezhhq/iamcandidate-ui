@@ -14,6 +14,7 @@ import type {
   SkillInput,
   Task,
   TaskInput,
+  TaskPatch,
 } from "@/lib/types"
 
 import type { BoardService, TaskService } from "../contracts"
@@ -71,7 +72,7 @@ export class ApiTaskService implements TaskService {
     return apiClient.post("/tasks", input)
   }
 
-  updateTask(id: ID, patch: Partial<TaskInput>): Promise<Task> {
+  updateTask(id: ID, patch: TaskPatch): Promise<Task> {
     return apiClient.put(`/tasks/${enc(id)}`, toPatch(patch))
   }
 

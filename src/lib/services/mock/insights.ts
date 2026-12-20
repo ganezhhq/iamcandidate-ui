@@ -85,10 +85,10 @@ function derive(): AppNotification[] {
   }
   if (prefs.taskReminders) {
     for (const task of read("tasks")) {
-      if (task.status === "done" || !task.dueDate) continue
+      if (task.status === "done" || task.status === "skipped" || !task.dueDate) continue
       if (!isOverdue(task.dueDate) && !isToday(task.dueDate)) continue
       notices.push({
-        id: `task-${task.id}`,
+        id: task.schedule ? `task-${task.id}-${task.dueDate.slice(0, 10)}` : `task-${task.id}`,
         kind: "task",
         title: task.title,
         date: task.dueDate,

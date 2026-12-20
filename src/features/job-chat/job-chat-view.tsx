@@ -2,11 +2,12 @@
 
 import { useEffect, useRef, useState } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
-import { ClipboardPasteIcon, Link2Icon, SendHorizontalIcon, Trash2Icon } from "lucide-react"
+import { ClipboardPasteIcon, Link2Icon, ListChecksIcon, SendHorizontalIcon, Trash2Icon } from "lucide-react"
 import { toast } from "sonner"
 
 import { PageHeader } from "@/components/shared/page-header"
 import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
 import { Textarea } from "@/components/ui/textarea"
 import { applicationService, contactService } from "@/lib/services"
 import { SESSION_PENDING, useSession } from "@/lib/store/session"
@@ -19,8 +20,6 @@ import { JobReviewCard } from "./job-review-card"
 import { Bubble } from "./link-card"
 import { looksLikeJobText, parseJobText } from "./job-text"
 import { findEmails, findLinks, linkKind, MAX_LINKS, siteOfLink, withoutLinks } from "./links"
-
-const SITES = "LinkedIn, Greenhouse, Lever, Ashby, Workday, Naukri, Indeed and most company career pages"
 
 const emptyContact = (overrides: Partial<ExtractedContact> = {}): ExtractedContact => ({
   name: "",
@@ -49,6 +48,9 @@ export function JobChatView() {
   const owner = session && session !== SESSION_PENDING ? session.userId : ""
   const items = useChatItems(owner)
   const [text, setText] = useState("")
+  const [selection, setSelection] = useState<{ owner: string; ids: Set<string> } | null>(null)
+  const selected = selection?.owner === owner ? selection.ids : null
+  const selectedIds = selected ? items.filter((item) => selected.has(item.id)).map((item) => item.id) : []
   const endRef = useRef<HTMLDivElement>(null)
   const lastCount = useRef(items.length)
 
@@ -80,10 +82,12 @@ export function JobChatView() {
     const links = findLinks(trimmed)
     // A pasted posting (e.g. copied off Naukri, which can't be fetched): one job card,
     // with the posting's link, if one came along, kept as its job link.
-    if (looksLikeJobText(withoutLinks(trimmed))) {
-      const url = links.find((link) => linkKind(link) === "job") ?? ""
+    const pasted = withoutLinks(trimmed)
+    const singleJobLink = links.length === 1 && linkKind(links[0]) === "job"
+    if ((!links.length || singleJobLink) && looksLikeJobText(pasted, singleJobLink)) {
+      const url = singleJobLink ? links[0] : ""
       const site = siteOfLink(url)
-      const job = parseJobText(withoutLinks(trimmed))
+      const job = parseJobText(pasted)
       chatStore.add(
         owner,
         { id: createId("msg"), type: "user", text: trimmed },
@@ -204,6 +208,18 @@ export function JobChatView() {
     chatStore.update(owner, item.id, { status: "ready", extraction, error: undefined })
   }
 
+  const toggleItem = (id: string, checked: boolean) => {
+    const ids = new Set(selectedIds)
+    if (checked) ids.add(id)
+    else ids.delete(id)
+    setSelection({ owner, ids })
+  }
+
+  const removeSelected = () => {
+    chatStore.remove(owner, ...selectedIds)
+    setSelection(null)
+  }
+
   return (
     // Fills the screen between the top bar and the tab bar / home indicator
     // (main's top padding included, its bottom padding cancelled) so the
@@ -213,13 +229,45 @@ export function JobChatView() {
         title="Chat"
         description="Paste a job or profile link. IamCandidate reads it, you check the details, and it's saved to Applications or Contacts."
         actions={
-          items.length > 0 && (
-            <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => chatStore.clear()}>
-              <Trash2Icon /> Clear chat
-            </Button>
+          items.length > 0 && !selected && (
+            <>
+              <Button variant="outline" size="sm" onClick={() => setSelection({ owner, ids: new Set() })}>
+                <ListChecksIcon /> Select items
+              </Button>
+              <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => chatStore.clear()}>
+                <Trash2Icon /> Clear chat
+              </Button>
+            </>
           )
         }
       />
+
+      {selected && (
+        <div className="sticky top-[calc(3.25rem+env(safe-area-inset-top))] z-20 mb-4 flex flex-wrap items-center gap-2 rounded-xl border bg-card p-2 shadow-xs">
+          <span className="px-1 text-sm text-muted-foreground" role="status">
+            {selectedIds.length} selected
+          </span>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={!items.length}
+            onClick={() =>
+              setSelection({
+                owner,
+                ids: new Set(selectedIds.length === items.length ? [] : items.map((item) => item.id)),
+              })
+            }
+          >
+            {items.length && selectedIds.length === items.length ? "Deselect all" : "Select all"}
+          </Button>
+          <Button variant="destructive" size="sm" disabled={!selectedIds.length} onClick={removeSelected}>
+            <Trash2Icon /> Remove selected
+          </Button>
+          <Button variant="ghost" size="sm" onClick={() => setSelection(null)}>
+            Cancel
+          </Button>
+        </div>
+      )}
 
       <div className="flex-1 space-y-4 pb-4" aria-live="polite">
         <Bubble>
@@ -227,8 +275,7 @@ export function JobChatView() {
             <Link2Icon className="mt-0.5 size-4 shrink-0 text-brand" />
             <div className="space-y-1.5 text-sm">
               <p>Send me a job link — or a few at once — and I&apos;ll pull out the role, company, location, salary and description.</p>
-              <p className="text-muted-foreground">Works with {SITES}.</p>
-              <p>If a site won&apos;t let me read a link, copy the job&apos;s text from the page and paste it here instead.</p>
+              <p>Use the link to a specific posting. If the site restricts access, paste the title, company and job description here.</p>
               <p>
                 Paste a LinkedIn or GitHub profile link, or an email address, and I&apos;ll add the person to your
                 contacts.
@@ -237,37 +284,47 @@ export function JobChatView() {
           </div>
         </Bubble>
 
-        {items.map((item) =>
-          item.type === "user" ? (
-            <div key={item.id} className="flex justify-end">
-              <p className="max-w-[85%] rounded-2xl rounded-tr-md bg-primary px-4 py-2.5 text-sm break-words whitespace-pre-wrap text-primary-foreground">
-                {item.text}
-              </p>
+        {items.map((item, index) => (
+          <div key={item.id} className={selected ? "flex items-start gap-3" : undefined}>
+            {selected && (
+              <Checkbox
+                className="mt-4 ml-1"
+                aria-label={`Select ${item.type === "user" ? "message" : item.type} ${index + 1}`}
+                checked={selected.has(item.id)}
+                onCheckedChange={(checked) => toggleItem(item.id, checked)}
+              />
+            )}
+            <div className="min-w-0 flex-1">
+              {item.type === "user" ? (
+                <div className="flex justify-end">
+                  <p className="max-w-[85%] rounded-2xl rounded-tr-md bg-primary px-4 py-2.5 text-sm break-words whitespace-pre-wrap text-primary-foreground">
+                    {item.text}
+                  </p>
+                </div>
+              ) : item.type === "reply" ? (
+                <Bubble>
+                  <p className="text-sm">{item.text}</p>
+                </Bubble>
+              ) : item.type === "contact" ? (
+                <ContactReviewCard
+                  item={item}
+                  onRetry={() => read(item)}
+                  onFillManually={() => fillManually(item)}
+                  onDismiss={() => chatStore.remove(owner, item.id)}
+                  onSaved={(savedId, savedTitle) => chatStore.update(owner, item.id, { savedId, savedTitle })}
+                />
+              ) : (
+                <JobReviewCard
+                  item={item}
+                  onRetry={() => read(item)}
+                  onFillManually={() => fillManually(item)}
+                  onDismiss={() => chatStore.remove(owner, item.id)}
+                  onSaved={(savedId, savedTitle) => chatStore.update(owner, item.id, { savedId, savedTitle })}
+                />
+              )}
             </div>
-          ) : item.type === "reply" ? (
-            <Bubble key={item.id}>
-              <p className="text-sm">{item.text}</p>
-            </Bubble>
-          ) : item.type === "contact" ? (
-            <ContactReviewCard
-              key={item.id}
-              item={item}
-              onRetry={() => read(item)}
-              onFillManually={() => fillManually(item)}
-              onDismiss={() => chatStore.remove(owner, item.id)}
-              onSaved={(savedId, savedTitle) => chatStore.update(owner, item.id, { savedId, savedTitle })}
-            />
-          ) : (
-            <JobReviewCard
-              key={item.id}
-              item={item}
-              onRetry={() => read(item)}
-              onFillManually={() => fillManually(item)}
-              onDismiss={() => chatStore.remove(owner, item.id)}
-              onSaved={(savedId, savedTitle) => chatStore.update(owner, item.id, { savedId, savedTitle })}
-            />
-          ),
-        )}
+          </div>
+        ))}
         <div ref={endRef} />
       </div>
 
@@ -309,7 +366,7 @@ export function JobChatView() {
             aria-label="Message"
             className="max-h-40 min-h-9 resize-none border-0 bg-transparent py-2 shadow-none focus-visible:ring-0 dark:bg-transparent"
           />
-          <Button type="submit" size="icon" className="shrink-0" disabled={!text.trim()} aria-label="Send">
+          <Button type="submit" size="icon" className="shrink-0" disabled={!text.trim() || !owner} aria-label="Send">
             <SendHorizontalIcon />
           </Button>
         </div>

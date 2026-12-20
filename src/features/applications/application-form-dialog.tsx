@@ -1,5 +1,7 @@
 "use client"
 
+import { Combobox } from "@base-ui/react/combobox"
+import { useId } from "react"
 import { Controller, useForm, useWatch } from "react-hook-form"
 import { z } from "zod"
 
@@ -15,13 +17,12 @@ import { zodResolver } from "@/lib/utils/zod-resolver"
 
 import { useCreateApplication, useUpdateApplication } from "./hooks"
 
-const NEW_COMPANY = "__new"
 const NONE = "__none"
 
 const schema = z
   .object({
     companyId: z.string(),
-    newCompany: z.string(),
+    newCompany: z.string().trim().max(200, "Company name must be 200 characters or fewer"),
     role: z.string().trim().min(2, "Role is required"),
     location: z.string().trim(),
     workMode: z.enum(["remote", "hybrid", "onsite"]),
@@ -39,7 +40,7 @@ const schema = z
     notes: z.string(),
   })
   .refine(
-    (v) => (v.companyId === NEW_COMPANY ? v.newCompany.trim().length > 1 : v.companyId.length > 0),
+    (v) => Boolean(v.companyId || v.newCompany),
     { message: "Choose a company or add a new one", path: ["companyId"] },
   )
 
@@ -91,11 +92,21 @@ export function ApplicationFormDialog({
   })
   const { register, control, handleSubmit, formState } = form
   const errors = formState.errors
+  const companyInputId = useId()
   const companyId = useWatch({ control, name: "companyId" })
+  const newCompany = useWatch({ control, name: "newCompany" })
+  const companyOptions = companies.map((company) => ({ value: company.id, label: company.name }))
+  const companyQuery = newCompany.trim().toLowerCase()
+  const matchingCompanies = companyOptions.filter((option) => option.label.toLowerCase().includes(companyQuery))
+  const matchingCompany = companyOptions.find((option) => option.label.trim().toLowerCase() === companyQuery)
 
   const onSubmit = handleSubmit(async (values) => {
+    if (pending) return
+    const existingCompanyId = values.companyId || companyOptions.find(
+      (option) => option.label.trim().toLowerCase() === values.newCompany.toLowerCase(),
+    )?.value
     const input = {
-      companyId: values.companyId,
+      companyId: existingCompanyId ?? "",
       role: values.role,
       location: values.location || "Remote",
       workMode: values.workMode,
@@ -116,9 +127,9 @@ export function ApplicationFormDialog({
       ? await update.mutate(application.id, input)
       : await create.mutate(
           input,
-          values.companyId === NEW_COMPANY
+          !existingCompanyId
             ? {
-                name: values.newCompany.trim(),
+                name: values.newCompany,
                 industry: "—",
                 website: "",
                 location: values.location,
@@ -132,10 +143,6 @@ export function ApplicationFormDialog({
     if (result) onOpenChange(false)
   })
 
-  const companyOptions = [
-    ...companies.map((c) => ({ value: c.id, label: c.name })),
-    ...(application ? [] : [{ value: NEW_COMPANY, label: "+ Add new company" }]),
-  ]
   const contactOptions = [
     { value: NONE, label: "None" },
     ...contacts.map((c) => ({ value: c.id, label: `${c.name} · ${c.role}` })),
@@ -157,35 +164,83 @@ export function ApplicationFormDialog({
       size="lg"
     >
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <Field label="Company" error={errors.companyId?.message}>
-          <Controller
-            control={control}
-            name="companyId"
-            render={({ field }) => (
-              <SimpleSelect
-                value={field.value || undefined}
-                onValueChange={field.onChange}
-                options={companyOptions}
-                placeholder="Select company"
-                invalid={!!errors.companyId}
+        <Field
+          label="Company"
+          htmlFor={companyInputId}
+          error={errors.companyId?.message ?? errors.newCompany?.message}
+          hint={!application && companyQuery && !companyId && !matchingCompany
+            ? "This company will be added when you create the application."
+            : undefined}
+        >
+          {application ? (
+            <Controller
+              control={control}
+              name="companyId"
+              render={({ field }) => (
+                <SimpleSelect
+                  id={companyInputId}
+                  value={field.value || undefined}
+                  onValueChange={field.onChange}
+                  options={companyOptions}
+                  placeholder="Select company"
+                  invalid={!!errors.companyId}
+                />
+              )}
+            />
+          ) : (
+            <Combobox.Root
+              items={companyOptions}
+              filteredItems={matchingCompanies}
+              value={companyOptions.find((option) => option.value === companyId) ?? matchingCompany ?? null}
+              isItemEqualToValue={(option, value) => option.value === value.value}
+              inputValue={newCompany}
+              onInputValueChange={(value, { reason }) => {
+                if (reason !== "input-change" && reason !== "input-clear") return
+                form.setValue("companyId", "")
+                form.setValue("newCompany", value, { shouldDirty: true, shouldValidate: formState.isSubmitted })
+                if (value.trim()) form.clearErrors("companyId")
+              }}
+              onValueChange={(option) => {
+                if (!option) return
+                form.setValue("companyId", option.value, { shouldDirty: true })
+                form.setValue("newCompany", option.label, { shouldDirty: true })
+                form.clearErrors(["companyId", "newCompany"])
+              }}
+              disabled={pending}
+            >
+              <Combobox.Input
+                render={<Input />}
+                id={companyInputId}
+                placeholder="Search or type a company name"
+                maxLength={200}
+                aria-invalid={!!(errors.companyId || errors.newCompany)}
               />
-            )}
-          />
+              <Combobox.Portal>
+                <Combobox.Positioner sideOffset={4} className="z-50">
+                  <Combobox.Popup className="w-(--anchor-width) rounded-lg border bg-popover text-popover-foreground shadow-md">
+                    <Combobox.Empty className="px-3 py-2 text-sm text-muted-foreground empty:hidden">
+                      No matching companies
+                    </Combobox.Empty>
+                    <Combobox.List className="max-h-48 overflow-y-auto p-1 empty:hidden">
+                      {(option: (typeof companyOptions)[number]) => (
+                        <Combobox.Item
+                          key={option.value}
+                          value={option}
+                          className="cursor-default rounded-md px-2 py-1.5 text-sm outline-none data-highlighted:bg-accent data-highlighted:text-accent-foreground"
+                        >
+                          {option.label}
+                        </Combobox.Item>
+                      )}
+                    </Combobox.List>
+                  </Combobox.Popup>
+                </Combobox.Positioner>
+              </Combobox.Portal>
+            </Combobox.Root>
+          )}
         </Field>
-        {companyId === NEW_COMPANY ? (
-          <Field label="New company name" htmlFor="newCompany">
-            <Input id="newCompany" placeholder="e.g. Stripe" autoFocus {...register("newCompany")} />
-          </Field>
-        ) : (
-          <Field label="Role" htmlFor="role" error={errors.role?.message}>
-            <Input id="role" placeholder="Frontend Engineer" aria-invalid={!!errors.role} {...register("role")} />
-          </Field>
-        )}
-        {companyId === NEW_COMPANY && (
-          <Field label="Role" htmlFor="role" error={errors.role?.message} className="sm:col-span-2">
-            <Input id="role" placeholder="Frontend Engineer" aria-invalid={!!errors.role} {...register("role")} />
-          </Field>
-        )}
+        <Field label="Role" htmlFor="role" error={errors.role?.message}>
+          <Input id="role" placeholder="Frontend Engineer" aria-invalid={!!errors.role} {...register("role")} />
+        </Field>
         <Field label="Status">
           <Controller
             control={control}

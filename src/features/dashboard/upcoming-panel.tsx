@@ -10,7 +10,8 @@ import { FilterChips, PersonAvatar } from "@/components/shared/misc"
 import { OptionBadge } from "@/components/shared/tone-badge"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Skeleton } from "@/components/ui/skeleton"
-import { useToggleTask } from "@/features/tasks/hooks"
+import { useToggleTask, useUpdateTask } from "@/features/tasks/hooks"
+import { isTaskPending } from "@/features/tasks/task-options"
 import { interviewType, taskPriority } from "@/lib/constants"
 import {
   useApplications,
@@ -34,6 +35,7 @@ export function UpcomingPanel({ className, now }: { className?: string; now: Dat
   const companyById = useById(companies)
   const appById = useById(applications)
   const toggle = useToggleTask()
+  const update = useUpdateTask()
 
   const upcomingInterviews = (interviews.data ?? [])
     .filter((i) => i.status === "scheduled" && Date.parse(i.scheduledAt) >= now.getTime() - 3_600_000)
@@ -63,7 +65,7 @@ export function UpcomingPanel({ className, now }: { className?: string; now: Dat
   ].sort((a, b) => a.date.localeCompare(b.date))
 
   const dueTasks = (tasks.data ?? [])
-    .filter((t) => t.status !== "done" && t.dueDate && (isOverdue(t.dueDate) || isWithinDays(t.dueDate, 7)))
+    .filter((t) => isTaskPending(t) && t.dueDate && (isOverdue(t.dueDate) || isWithinDays(t.dueDate, 7)))
     .sort((a, b) => (a.dueDate ?? "").localeCompare(b.dueDate ?? ""))
 
   const loading = interviews.isLoading || tasks.isLoading
@@ -162,12 +164,16 @@ export function UpcomingPanel({ className, now }: { className?: string; now: Dat
           {dueTasks.slice(0, 6).map((task) => (
             <li key={task.id} className="flex items-center gap-3 py-2.5 first:pt-0 last:pb-0">
               <Checkbox
-                checked={task.status === "done"}
-                onCheckedChange={() => toggle.mutate(task.id)}
+                checked={false}
+                disabled={toggle.isPending || update.isPending || task.checklist?.some((item) => !item.checked)}
+                onCheckedChange={() => {
+                  if (task.schedule) void update.mutate(task.id, { status: "done", expectedDueDate: task.dueDate })
+                  else void toggle.mutate(task.id)
+                }}
                 aria-label={`Complete ${task.title}`}
               />
               <div className="min-w-0 flex-1">
-                <p className="truncate text-sm">{task.title}</p>
+                <Link href="/workspace/tasks" className="block truncate text-sm hover:underline">{task.title}</Link>
                 {task.related && <p className="truncate text-xs text-muted-foreground">{task.related.label}</p>}
               </div>
               <OptionBadge option={taskPriority(task.priority)} className="hidden sm:inline-flex" />

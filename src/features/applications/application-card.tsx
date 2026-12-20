@@ -102,6 +102,7 @@ export function ApplicationCard({
   company,
   actions,
   dragging,
+  selection,
   onDragStart,
   onDragEnd,
 }: {
@@ -109,6 +110,7 @@ export function ApplicationCard({
   company?: Company
   actions: ApplicationActions
   dragging?: boolean
+  selection?: React.ReactNode
   onDragStart?: (event: React.DragEvent) => void
   onDragEnd?: () => void
 }) {
@@ -124,6 +126,7 @@ export function ApplicationCard({
       )}
     >
       <div className="flex items-start gap-2.5">
+        {selection}
         <Monogram name={company?.name ?? "?"} size="sm" className="mt-0.5" />
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">

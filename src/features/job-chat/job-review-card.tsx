@@ -190,7 +190,7 @@ function ReviewForm({
                 : extraction.via === "text"
                   ? "I couldn't tell which job that text is for. Fill in what you know and save."
                   : isApiMode
-                  ? "I couldn't find a job posting on that page. Fill in what you know and save."
+                  ? "I couldn't find a specific posting on that page. Open the job's own link or paste its description into Chat."
                   : "Demo mode can't read pages, so only the link's details are filled in."}
             </p>
           </div>

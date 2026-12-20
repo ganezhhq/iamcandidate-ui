@@ -3,7 +3,7 @@
 import { taskService } from "@/lib/services"
 import { QK } from "@/lib/store/queries"
 import { invalidateQueries, removeItem, setQueryData, upsertItem, useMutation } from "@/lib/store/query"
-import type { ID, Task, TaskInput } from "@/lib/types"
+import type { ID, Task, TaskInput, TaskPatch } from "@/lib/types"
 
 export function useCreateTask() {
   return useMutation((input: TaskInput) => taskService.createTask(input), {
@@ -14,9 +14,19 @@ export function useCreateTask() {
 }
 
 export function useUpdateTask() {
-  return useMutation((id: ID, patch: Partial<TaskInput>) => taskService.updateTask(id, patch), {
-    onSuccess: (task) => upsertItem(QK.tasks, task),
-    success: "Task updated",
+  return useMutation((id: ID, patch: TaskPatch) => taskService.updateTask(id, patch), {
+    onSuccess: (task, _id, patch) => {
+      upsertItem(QK.tasks, task)
+      if (patch.expectedDueDate && (patch.status === "done" || patch.status === "skipped")) {
+        invalidateQueries(QK.tasks)
+      }
+    },
+    onError: () => invalidateQueries(QK.tasks),
+    success: (_task, _id, patch) => {
+      if (patch.status === "skipped") return "Task skipped"
+      if (patch.status === "done") return "Task completed"
+      return "Task updated"
+    },
     error: "Couldn't update task",
   })
 }

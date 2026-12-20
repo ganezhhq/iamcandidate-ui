@@ -11,8 +11,12 @@ import type { ExtractedJob, WorkMode } from "@/lib/types"
 /** Pasted text this long (links aside) is read as a job posting. */
 const MIN_JOB_TEXT = 200
 
-export function looksLikeJobText(text: string): boolean {
-  return text.trim().length >= MIN_JOB_TEXT && text.split("\n").filter((line) => line.trim()).length >= 3
+export function looksLikeJobText(text: string, hasLink = false): boolean {
+  const lines = text.split(/\r?\n/).map(clean).filter(Boolean)
+  const labelledFields = LABELS.filter(([, pattern]) => lines.some((line) => pattern.test(line)))
+  const heading = lines.findIndex((line) => DESCRIPTION_HEADING.test(line))
+  if (labelledFields.length >= 2 || (heading > 0 && heading < lines.length - 1)) return true
+  return !hasLink && text.trim().length >= MIN_JOB_TEXT && lines.length >= 3
 }
 
 const clean = (value: string) =>
@@ -36,7 +40,7 @@ const looksLikeSalary = (value: string) =>
   )
 
 const LABELS: [keyof ExtractedJob, RegExp][] = [
-  ["role", /^(job title|title|position|designation|job role)\s*[:\-–]\s*(.+)$/i],
+  ["role", /^(job title|title|position|designation|job role|role)\s*[:\-–]\s*(.+)$/i],
   ["company", /^(company|company name|organi[sz]ation|employer|hiring company)\s*[:\-–]\s*(.+)$/i],
   ["location", /^(location|locations|job location|work location|city)\s*[:\-–]\s*(.+)$/i],
   ["salary", /^(salary|ctc|compensation|pay|package|stipend)\s*[:\-–]\s*(.+)$/i],
@@ -83,7 +87,7 @@ export function parseJobText(text: string): ExtractedJob {
   }
 
   const headingAt = lines.findIndex((line) => DESCRIPTION_HEADING.test(line))
-  const header = headingAt > 0 ? lines.slice(0, headingAt) : lines.slice(0, 8)
+  const header = headingAt >= 0 ? lines.slice(0, headingAt) : lines.slice(0, 8)
 
   // Unlabelled header lines, in the order job boards show them.
   const plain: string[] = []
@@ -107,7 +111,7 @@ export function parseJobText(text: string): ExtractedJob {
   if (!job.location) job.location = plain.find((line) => line.length <= 80 && !/[.!?]$/.test(line)) ?? ""
   if (!job.workMode) job.workMode = workModeFrom(job.location)
 
-  const body = headingAt >= 0 ? lines.slice(headingAt + (headingAt > 0 ? 1 : 0)) : lines
+  const body = headingAt >= 0 ? lines.slice(headingAt + 1) : lines
   job.description = text.trim() && body.length ? keepParagraphs(text, body[0] ?? "") : ""
   return job
 }

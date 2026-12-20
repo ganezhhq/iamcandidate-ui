@@ -12,13 +12,15 @@ import {
   MoreHorizontalIcon,
   PencilIcon,
   PlusIcon,
+  SkipForwardIcon,
   SunIcon,
   Trash2Icon,
 } from "lucide-react"
 import { cn } from "cn"
 
 import { EmptyState, ErrorState } from "@/components/shared/empty-state"
-import { SimpleSelect } from "@/components/shared/form"
+import { Field, SimpleSelect } from "@/components/shared/form"
+import { FormDialog } from "@/components/shared/form-dialog"
 import { ConfirmDialog, FilterChips, StatCard } from "@/components/shared/misc"
 import { PageHeader } from "@/components/shared/page-header"
 import { ListSkeleton } from "@/components/shared/skeletons"
@@ -35,6 +37,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
+import { Textarea } from "@/components/ui/textarea"
 import { TASK_PRIORITIES, taskPriority, taskStatus } from "@/lib/constants"
 import { useNow } from "@/lib/store/local-store"
 import { useTasks } from "@/lib/store/queries"
@@ -43,8 +46,9 @@ import { formatDate, formatRelativeDay, isOverdue, isToday } from "@/lib/utils/d
 
 import { useCreateTask, useDeleteTask, useToggleTask, useUpdateTask } from "./hooks"
 import { TaskFormDialog } from "./task-form-dialog"
+import { isTaskPending, TASK_CATEGORIES, taskScheduleLabel } from "./task-options"
 
-type View = "today" | "upcoming" | "overdue" | "completed" | "all"
+type View = "pending" | "today" | "upcoming" | "overdue" | "completed" | "skipped" | "all"
 const PRIORITY_RANK: Record<TaskPriority, number> = { critical: 0, high: 1, medium: 2, low: 3 }
 
 function relatedHref(related: RelatedItem) {
@@ -68,20 +72,27 @@ export function TasksView() {
   const remove = useDeleteTask()
   const create = useCreateTask()
 
-  const [view, setView] = useState<View>("today")
+  const [view, setView] = useState<View>("pending")
   const [priorityFilter, setPriorityFilter] = useState("all")
+  const [categoryFilter, setCategoryFilter] = useState("all")
   const [quickTitle, setQuickTitle] = useState("")
   const [creating, setCreating] = useState(false)
   const [editing, setEditing] = useState<Task | null>(null)
   const [deleting, setDeleting] = useState<Task | null>(null)
+  const [skipping, setSkipping] = useState<Task | null>(null)
+  const [skipReason, setSkipReason] = useState("")
+  const [skipError, setSkipError] = useState(false)
+  const mutating = update.isPending || toggle.isPending
 
   const all = tasks ?? []
-  const open = all.filter((t) => t.status !== "done")
+  const open = all.filter(isTaskPending)
   const buckets: Record<View, Task[]> = {
+    pending: open,
     today: open.filter((t) => isToday(t.dueDate) || isOverdue(t.dueDate)),
     upcoming: open.filter((t) => !t.dueDate || (!isToday(t.dueDate) && !isOverdue(t.dueDate))),
     overdue: open.filter((t) => isOverdue(t.dueDate)),
     completed: all.filter((t) => t.status === "done"),
+    skipped: all.filter((t) => t.status === "skipped"),
     all,
   }
   const completedThisWeek =
@@ -89,10 +100,12 @@ export function TasksView() {
 
   const list = buckets[view]
     .filter((t) => priorityFilter === "all" || t.priority === priorityFilter)
+    .filter((t) => categoryFilter === "all" || (t.category ?? "general") === categoryFilter)
     .sort((a, b) =>
       view === "completed"
         ? (b.completedAt ?? "").localeCompare(a.completedAt ?? "")
-        : (a.status === "done" ? 1 : 0) - (b.status === "done" ? 1 : 0) ||
+        : view === "skipped" ? (b.skippedAt ?? "").localeCompare(a.skippedAt ?? "")
+        : Number(isTaskPending(b)) - Number(isTaskPending(a)) ||
           (a.dueDate ?? "9999").slice(0, 10).localeCompare((b.dueDate ?? "9999").slice(0, 10)) ||
           PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority],
     )
@@ -110,7 +123,7 @@ export function TasksView() {
     <div>
       <PageHeader
         title="Tasks"
-        description="Everything you need to do across applications, projects and people."
+        description="Track job applications, learning routines and one-time tasks."
         actions={
           <Button onClick={() => setCreating(true)}>
             <PlusIcon /> New task
@@ -119,7 +132,7 @@ export function TasksView() {
       />
 
       <div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <StatCard label="Open" value={isLoading ? "—" : open.length} icon={CircleDotIcon} />
+        <StatCard label="Pending" value={isLoading ? "—" : open.length} icon={CircleDotIcon} />
         <StatCard label="Due today" value={isLoading ? "—" : open.filter((t) => isToday(t.dueDate)).length} icon={SunIcon} />
         <StatCard label="Overdue" value={isLoading ? "—" : buckets.overdue.length} icon={AlertTriangleIcon} className={buckets.overdue.length ? "border-destructive/30" : undefined} />
         <StatCard label="Done this week" value={isLoading ? "—" : completedThisWeek} icon={CheckCircle2Icon} />
@@ -130,22 +143,30 @@ export function TasksView() {
           value={view}
           onChange={setView}
           options={[
+            { value: "pending", label: "Pending", count: buckets.pending.length },
             { value: "today", label: "Today", count: buckets.today.length },
             { value: "upcoming", label: "Upcoming", count: buckets.upcoming.length },
             { value: "overdue", label: "Overdue", count: buckets.overdue.length },
             { value: "completed", label: "Completed", count: buckets.completed.length },
+            { value: "skipped", label: "Skipped", count: buckets.skipped.length },
             { value: "all", label: "All", count: all.length },
           ]}
+        />
+        <SimpleSelect
+          value={categoryFilter}
+          onValueChange={setCategoryFilter}
+          options={[{ value: "all", label: "All categories" }, ...TASK_CATEGORIES]}
+          className="md:ml-auto md:w-40"
         />
         <SimpleSelect
           value={priorityFilter}
           onValueChange={setPriorityFilter}
           options={[{ value: "all", label: "All priorities" }, ...TASK_PRIORITIES]}
-          className="md:ml-auto md:w-40"
+          className="md:w-40"
         />
       </div>
 
-      {view !== "completed" && (
+      {view !== "completed" && view !== "skipped" && (
         <form onSubmit={quickAdd} className="mb-3 flex gap-2">
           <Input
             value={quickTitle}
@@ -173,26 +194,40 @@ export function TasksView() {
       ) : (
         <ul className="divide-y rounded-xl border bg-card">
           {list.map((task) => {
-            const overdue = task.status !== "done" && isOverdue(task.dueDate)
+            const pending = isTaskPending(task)
+            const overdue = pending && isOverdue(task.dueDate)
+            const unchecked = task.checklist?.some((item) => !item.checked)
+            const expectedDueDate = task.schedule ? task.dueDate : undefined
             return (
               <li key={task.id} className="group flex items-start gap-3 px-4 py-3">
-                <Checkbox
+                {task.status !== "skipped" && <Checkbox
                   className="mt-0.5"
                   checked={task.status === "done"}
-                  onCheckedChange={() => void toggle.mutate(task.id)}
-                  aria-label={task.status === "done" ? `Reopen ${task.title}` : `Complete ${task.title}`}
-                />
+                  disabled={mutating || !!task.seriesId || (pending && unchecked)}
+                  title={pending && unchecked ? "Check off all checklist items first" : undefined}
+                  onCheckedChange={() => {
+                    if (task.schedule) void update.mutate(task.id, { status: "done", expectedDueDate })
+                    else void toggle.mutate(task.id)
+                  }}
+                  aria-label={task.seriesId ? `${task.title} completed` : task.status === "done" ? `Reopen ${task.title}` : `Complete ${task.title}`}
+                />}
                 <div className="min-w-0 flex-1">
-                  <button
+                  {task.seriesId ? (
+                    <p className={cn("text-sm", task.status === "done" && "text-muted-foreground line-through")}>{task.title}</p>
+                  ) : <button
                     type="button"
                     onClick={() => setEditing(task)}
                     className={cn("text-left text-sm hover:underline", task.status === "done" && "text-muted-foreground line-through")}
                   >
                     {task.title}
-                  </button>
+                  </button>}
                   {task.description && <p className="mt-0.5 line-clamp-1 text-xs text-muted-foreground">{task.description}</p>}
                   <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                    {task.status === "in_progress" && <OptionBadge option={taskStatus(task.status)} />}
+                    {task.status !== "done" && <OptionBadge option={taskStatus(task.status)} />}
+                    {task.schedule && <span>{taskScheduleLabel(task.schedule)}</span>}
+                    {task.category && task.category !== "general" && (
+                      <span>{TASK_CATEGORIES.find((category) => category.value === task.category)?.label}</span>
+                    )}
                     <span className="inline-flex items-center gap-1.5 sm:hidden">
                       <span className={cn("size-1.5 rounded-full", toneDot(taskPriority(task.priority).tone))} />
                       {taskPriority(task.priority).label}
@@ -203,6 +238,32 @@ export function TasksView() {
                       </Link>
                     )}
                   </div>
+                  {!!task.checklist?.length && (
+                    <ul aria-label={`${task.title} checklist`} className="mt-2 space-y-1.5">
+                      {task.checklist.map((item, index) => (
+                        <li key={index}>
+                          <label className={cn("flex items-start gap-2 text-sm", item.checked && "text-muted-foreground line-through")}>
+                            <Checkbox
+                              className="mt-0.5"
+                              aria-label={item.label}
+                              checked={item.checked}
+                              disabled={!pending || mutating}
+                              onCheckedChange={(checked) => void update.mutate(task.id, {
+                                checklist: task.checklist?.map((step, stepIndex) => stepIndex === index ? { ...step, checked } : step),
+                                expectedDueDate,
+                              })}
+                            />
+                            <span className="break-words">{item.label}</span>
+                          </label>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {task.skipReason && (
+                    <p className="mt-2 whitespace-pre-wrap break-words text-sm text-muted-foreground">
+                      <span className="font-medium">Skip reason </span>{task.skipReason}
+                    </p>
+                  )}
                 </div>
                 <OptionBadge option={taskPriority(task.priority)} className="hidden sm:inline-flex" />
                 <span
@@ -210,36 +271,48 @@ export function TasksView() {
                   title={task.dueDate ? formatDate(task.dueDate, true) : undefined}
                 >
                   <CalendarDaysIcon className="size-3" />
-                  {task.status === "done" && task.completedAt ? `Done ${formatRelativeDay(task.completedAt).toLowerCase()}` : formatRelativeDay(task.dueDate)}
+                  {task.completedAt ? `Done ${formatRelativeDay(task.completedAt).toLowerCase()}`
+                    : task.skippedAt ? `Skipped ${formatRelativeDay(task.skippedAt).toLowerCase()}`
+                    : formatRelativeDay(task.dueDate)}
                 </span>
-                <DropdownMenu>
-                  <DropdownMenuTrigger render={<Button variant="ghost" size="icon-xs" aria-label={`Actions for ${task.title}`} />}>
+                {!task.seriesId && <DropdownMenu>
+                  <DropdownMenuTrigger render={<Button variant="ghost" size="icon-xs" disabled={mutating} aria-label={`Actions for ${task.title}`} />}>
                     <MoreHorizontalIcon />
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end" className="w-44">
                     <DropdownMenuItem onClick={() => setEditing(task)}>
                       <PencilIcon /> Edit
                     </DropdownMenuItem>
-                    <DropdownMenuItem
+                    {pending && <DropdownMenuItem onClick={() => {
+                      setSkipReason("")
+                      setSkipError(false)
+                      setSkipping(task)
+                    }}>
+                      <SkipForwardIcon /> Skip
+                    </DropdownMenuItem>}
+                    {task.status === "skipped" && <DropdownMenuItem onClick={() => void update.mutate(task.id, { status: "todo" })}>
+                      Reopen
+                    </DropdownMenuItem>}
+                    {pending && !task.schedule && <DropdownMenuItem
                       onClick={() => void update.mutate(task.id, { dueDate: new Date(Date.now() + 86_400_000).toISOString() })}
                     >
                       <CalendarDaysIcon /> Snooze to tomorrow
-                    </DropdownMenuItem>
+                    </DropdownMenuItem>}
                     <DropdownMenuSeparator />
                     <DropdownMenuGroup>
                       <DropdownMenuLabel>Priority</DropdownMenuLabel>
                       {TASK_PRIORITIES.map((p) => (
-                        <DropdownMenuItem key={p.value} disabled={p.value === task.priority} onClick={() => void update.mutate(task.id, { priority: p.value })}>
+                        <DropdownMenuItem key={p.value} disabled={p.value === task.priority} onClick={() => void update.mutate(task.id, { priority: p.value, expectedDueDate })}>
                           <span className={cn("size-2 rounded-full", toneDot(p.tone))} /> {p.label}
                         </DropdownMenuItem>
                       ))}
                     </DropdownMenuGroup>
                     <DropdownMenuSeparator />
                     <DropdownMenuItem variant="destructive" onClick={() => setDeleting(task)}>
-                      <Trash2Icon /> Delete
+                      <Trash2Icon /> {task.schedule ? "Stop schedule" : "Delete"}
                     </DropdownMenuItem>
                   </DropdownMenuContent>
-                </DropdownMenu>
+                </DropdownMenu>}
               </li>
             )
           })}
@@ -248,10 +321,39 @@ export function TasksView() {
 
       {creating && <TaskFormDialog open onOpenChange={setCreating} />}
       {editing && <TaskFormDialog key={editing.id} open task={editing} onOpenChange={(o) => !o && setEditing(null)} />}
+      {skipping && <FormDialog
+        open
+        onOpenChange={(open) => !open && setSkipping(null)}
+        title="Skip task"
+        description={skipping.title}
+        submitLabel="Skip task"
+        pending={update.isPending}
+        onSubmit={async (event) => {
+          event.preventDefault()
+          const reason = skipReason.trim()
+          if (!reason) {
+            setSkipError(true)
+            return
+          }
+          const result = await update.mutate(skipping.id, {
+            status: "skipped",
+            skipReason: reason,
+            expectedDueDate: skipping.schedule ? skipping.dueDate : undefined,
+          })
+          if (result) setSkipping(null)
+        }}
+      >
+        <Field label="Why are you skipping this task?" htmlFor="task-skip-reason" error={skipError ? "Enter a reason for skipping" : undefined}>
+          <Textarea id="task-skip-reason" rows={3} maxLength={1000} aria-required="true" aria-invalid={skipError} value={skipReason} onChange={(event) => {
+            setSkipReason(event.target.value)
+            setSkipError(false)
+          }} />
+        </Field>
+      </FormDialog>}
       <ConfirmDialog
         open={!!deleting}
         onOpenChange={(o) => !o && setDeleting(null)}
-        title="Delete task?"
+        title={deleting?.schedule ? "Stop this schedule?" : "Delete task?"}
         description={deleting?.title}
         onConfirm={async () => {
           if (deleting) await remove.mutate(deleting.id)
